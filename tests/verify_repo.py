@@ -161,6 +161,7 @@ def verify_manifests_and_syntax() -> None:
         ROOT / ".claude-plugin/plugin.json",
         ROOT / ".claude-plugin/marketplace.json",
         ROOT / ".codex/hooks.json",
+        ROOT / ".agents/plugins/marketplace.json",
         ROOT / "gemini-extension.json",
         ROOT / "plugins/caveman/.codex-plugin/plugin.json",
     ]

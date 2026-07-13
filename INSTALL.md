@@ -25,6 +25,7 @@ What it does:
 - Auto-detects every supported agent installed on your machine (Claude Code, Cursor, Codex, etc.).
 - For each one, runs that agent's native install path (plugin / extension / rule file / `npx skills add`).
 - Wires Claude Code hooks and statusline badge on top. (`caveman-shrink` MCP middleware is opt-in via `--with-mcp-shrink` — see flag table below.)
+- For Codex, writes a marker-fenced global `$CODEX_HOME/AGENTS.md` block first, then installs plugin slash commands and prompt fallbacks.
 - Skips anything you don't have. Safe to re-run. ~30 seconds end-to-end.
 
 Want to preview before installing? Use `--dry-run`:
@@ -32,6 +33,20 @@ Want to preview before installing? Use `--dry-run`:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/main/install.sh | bash -s -- --dry-run
 ```
+
+## What You Get
+
+| Surface | What installs | Auto-activates? |
+|---|---|:-:|
+| Claude Code | Plugin, hooks, statusline, `/caveman*` commands | Yes |
+| Codex CLI | Global `$CODEX_HOME/AGENTS.md`, `$HOME/.agents/skills`, plugin commands, `/prompts:caveman*` fallback | Yes |
+| Gemini CLI | Gemini extension | Yes |
+| opencode | Native plugin, commands, skills, agents, `AGENTS.md` | Yes |
+| OpenClaw | Workspace skill + marker-fenced `SOUL.md` block | Yes |
+| Cursor / Windsurf / Cline / Copilot | Skills; optional repo rule files via `--with-init` | With `--with-init` |
+| Other supported agents | Skills via `npx skills add` | Per session |
+
+Commands provided where the host supports them: `/caveman`, `/caveman-commit`, `/caveman-review`, and host-specific extras like `/caveman-stats` or `/caveman-compress`. Codex plugin commands may require a new thread; prompt fallbacks appear as `/prompts:caveman*`.
 
 ## Per-agent install
 
@@ -44,7 +59,7 @@ If you want to install for one agent (or want to know exactly what command runs 
 | **opencode** | `node bin/install.js --only opencode` *(or `npx -y github:JuliusBrussee/caveman -- --only opencode`)* | Yes (plugin + AGENTS.md) |
 | **OpenClaw** | `npx -y github:JuliusBrussee/caveman -- --only openclaw` | Yes (workspace skill + SOUL.md) |
 | **Hermes Agent** | `npx -y github:JuliusBrussee/caveman -- --only hermes` *(or `node bin/install.js --only hermes` from a clone)* | Yes (native skills, enabled on load) |
-| **Codex CLI** | `npx skills add JuliusBrussee/caveman -a codex` | Per-session: `/caveman` |
+| **Codex CLI** | `node bin/install.js --only codex` *(or `npx -y github:JuliusBrussee/caveman -- --only codex`)* | Yes (global `AGENTS.md`; slash commands via plugin/prompts) |
 | **Cursor** | `npx skills add JuliusBrussee/caveman -a cursor` | Per-session by default; `--with-init` for an always-on rule file |
 | **Windsurf** | `npx skills add JuliusBrussee/caveman -a windsurf` | Per-session by default; `--with-init` for an always-on rule file |
 | **Cline** | `npx skills add JuliusBrussee/caveman -a cline` | Per-session by default; `--with-init` for an always-on rule file |
@@ -116,7 +131,7 @@ Useful flags:
 | Flag | What |
 |---|---|
 | `--all` | Plugin + hooks + statusline + per-repo rule files in `$PWD`. (MCP shrink is opt-in — see `--with-mcp-shrink` below.) |
-| `--minimal` | Plugin / extension only. No hooks, no MCP shrink, no per-repo rules. |
+| `--minimal` | Plugin / extension only. No Claude hooks, no MCP shrink, no per-repo rules. Codex still writes global `AGENTS.md`, because that is its default-on activation path. |
 | `--only <id>` | One agent only. Repeatable: `--only claude --only cursor`. |
 | `--dry-run` | Print every command. Write nothing. |
 | `--with-init` | Drop always-on rule files into the current repo (`.cursor/`, `.windsurf/`, `.clinerules/`, `.github/copilot-instructions.md`, `.opencode/AGENTS.md`, `AGENTS.md`) and, if OpenClaw is on the box, append the bootstrap block to `~/.openclaw/workspace/SOUL.md`. |
@@ -124,7 +139,7 @@ Useful flags:
 | `--no-mcp-shrink` | Skip MCP-shrink registration. (Default.) |
 | `--with-hooks` / `--no-hooks` | Force-on or force-off the Claude Code hook installer. (Default: on.) |
 | `--skip-skills` | Don't run the npx-skills auto-detect fallback when nothing else matched. |
-| `--config-dir <path>` | Claude Code config dir for hook files + `settings.json`. **Does NOT scope** `claude plugin install`, `gemini extensions install`, opencode (`XDG_CONFIG_HOME`), or openclaw (`OPENCLAW_WORKSPACE`) — those use their own paths. Default: `$CLAUDE_CONFIG_DIR` or `~/.claude`. `~` is expanded. |
+| `--config-dir <path>` | Claude Code config dir for hook files + `settings.json`. **Does NOT scope** `claude plugin install`, `gemini extensions install`, Codex (`CODEX_HOME` / `~/.agents`), opencode (`XDG_CONFIG_HOME`), or openclaw (`OPENCLAW_WORKSPACE`) — those use their own paths. Default: `$CLAUDE_CONFIG_DIR` or `~/.claude`. `~` is expanded. |
 | `--non-interactive` | Never prompt; use defaults. (Auto when stdin is not a TTY.) |
 | `--no-color` | Disable ANSI colors. |
 | `--list` | Print full agent matrix and exit. |
@@ -145,6 +160,23 @@ curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/main/src/rule
 ```
 
 `--with-init` writes the rule into every supported per-agent location it can detect (`.cursor/rules/`, `.windsurf/rules/`, `.clinerules/`, `.github/copilot-instructions.md`, `.opencode/AGENTS.md`, `AGENTS.md`). It also installs the OpenClaw workspace bootstrap (skill folder + SOUL.md marker block) when `~/.openclaw/workspace/` exists. Single source: [`src/rules/caveman-activate.md`](src/rules/caveman-activate.md).
+
+## Codex
+
+Codex default-on install is global, not repo-local:
+
+```bash
+node bin/install.js --only codex
+```
+
+What gets written:
+
+- `$CODEX_HOME/AGENTS.override.md` if it exists and is non-empty; otherwise `$CODEX_HOME/AGENTS.md`. The caveman block is fenced with `<!-- caveman-begin -->` / `<!-- caveman-end -->` and is safe to re-run.
+- `$HOME/.agents/skills/{caveman,caveman-commit,caveman-review,caveman-help,caveman-stats,caveman-compress,cavecrew}`.
+- `$CODEX_HOME/prompts/caveman*.md` prompt fallbacks, exposed as `/prompts:caveman*` if plugin slash commands are unavailable.
+- Codex plugin marketplace registration from this repo: `codex plugin marketplace add /path/to/caveman`, then `codex plugin add caveman@caveman`.
+
+`CODEX_HOME` defaults to `~/.codex`. If `$CODEX_HOME/skills/caveman` already exists, the installer refreshes that legacy copy so stale rules do not win over the new global guidance.
 
 ## Verify
 
@@ -173,6 +205,15 @@ If it's missing or empty, the SessionStart hook didn't fire. See troubleshooting
 
 Statusline should show `[CAVEMAN]` (orange) at the bottom of Claude Code. After your first `/caveman-stats` run it appends a savings counter like `[CAVEMAN] ⛏ 12.4k`.
 
+**Codex checks.**
+
+```bash
+codex plugin list
+codex --ask-for-approval never "Summarize current instructions."
+```
+
+New Codex sessions should answer normal questions in caveman style without typing `/caveman`. If `/caveman` is not in the slash menu, use `/prompts:caveman` until Codex picks up plugin commands in a new thread.
+
 ## Uninstall
 
 ```bash
@@ -186,6 +227,7 @@ What it removes:
 - The Claude Code plugin and the Gemini CLI extension (if installed).
 - The opencode native plugin (`~/.config/opencode/plugins/caveman/`, the `plugin` and `mcp.caveman-shrink` entries from `opencode.json`, our skill/agent/command files, the caveman block from `AGENTS.md`, and the opencode flag file).
 - The OpenClaw workspace skill folder and the marker-fenced block from `~/.openclaw/workspace/SOUL.md` (when present).
+- Codex global caveman blocks from `$CODEX_HOME/AGENTS.md` and `$CODEX_HOME/AGENTS.override.md`, `$CODEX_HOME/prompts/caveman*.md`, the user-scope `$HOME/.agents/skills/caveman*` copies, and the Codex plugin when `codex` is on `PATH`.
 - The `.caveman-active` flag file.
 
 What it does **not** remove:
@@ -250,11 +292,12 @@ The profile slug must exist in [vercel-labs/skills](https://github.com/vercel-la
 The installer doesn't phone home. It writes to:
 
 - `$CLAUDE_CONFIG_DIR` (default `~/.claude/`) — hooks, flag file, `settings.json` merge.
+- `$CODEX_HOME` (default `~/.codex/`) and `$HOME/.agents/skills/` for Codex global guidance, prompt fallbacks, and skills.
 - Each agent's own config location — Cursor's `.cursor/rules/`, Windsurf's `.windsurf/rules/`, opencode's `~/.config/opencode/`, etc.
 - Your current working directory (only with `--with-init`) — repo-local rule files.
 - `~/.openclaw/workspace/` (only with `--only openclaw` or `--with-init` when OpenClaw is detected) — the one `--with-init` side-effect outside the cwd.
 
-No telemetry. No analytics. Run from a clone or via npx, the installer's own code makes no network calls — files are copied locally. One exception: run detached from any checkout (the rare curl-fallback path), it downloads the hook files from raw.githubusercontent.com pinned to an immutable release tag and verifies each against a SHA-256 manifest before wiring anything. Network requests also happen indirectly through the per-agent CLIs it shells out to — `claude plugin marketplace add`, `claude plugin install`, `gemini extensions install`, `npm view caveman-shrink`, and `npx -y skills add`. Each fetches from its own registry (Anthropic / GitHub / npm). Source: [`bin/install.js`](bin/install.js). After install: zero network calls, ever — full statement in [SECURITY.md](./SECURITY.md#privacy--telemetry).
+No telemetry. No analytics. Run from a clone or via npx, the installer's own code makes no network calls — files are copied locally. One exception: run detached from any checkout (the rare curl-fallback path), it downloads the hook files from raw.githubusercontent.com pinned to an immutable release tag and verifies each against a SHA-256 manifest before wiring anything. Network requests also happen indirectly through the per-agent CLIs it shells out to — `claude plugin marketplace add`, `claude plugin install`, `gemini extensions install`, `codex plugin marketplace add`, `codex plugin add`, `npm view caveman-shrink`, and `npx -y skills add`. Each fetches from its own registry or configured local marketplace. Source: [`bin/install.js`](bin/install.js). After install: zero network calls, ever — full statement in [SECURITY.md](./SECURITY.md#privacy--telemetry).
 
 ---
 

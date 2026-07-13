@@ -46,9 +46,42 @@ function runInstaller(args, env) {
   });
 }
 
+function pathWithout(binNames) {
+  const sep = IS_WIN ? ';' : ':';
+  const exts = IS_WIN ? ['.exe', '.cmd', '.bat', ''] : [''];
+  return (process.env.PATH || '')
+    .split(sep)
+    .filter(dir => {
+      if (!dir) return false;
+      for (const bin of binNames) {
+        for (const ext of exts) {
+          try { if (fs.existsSync(path.join(dir, bin + ext))) return false; } catch (_) {}
+        }
+      }
+      return true;
+    })
+    .join(sep);
+}
+
 function pathWith(prependDir) {
   const sep = IS_WIN ? ';' : ':';
-  return prependDir + sep + (process.env.PATH || '');
+  return prependDir + sep + pathWithout(['claude', 'gemini', 'codex']);
+}
+
+function isolatedEnv(xdg, shimDir) {
+  const home = path.join(xdg, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  return {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    CODEX_HOME: path.join(home, '.codex'),
+    CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+    OPENCLAW_WORKSPACE: path.join(home, '.openclaw', 'workspace'),
+    XDG_CONFIG_HOME: xdg,
+    PATH: pathWith(shimDir),
+    NO_COLOR: '1',
+  };
 }
 
 // ── 1. Fresh install populates expected files ────────────────────────────
@@ -56,12 +89,7 @@ test('opencode fresh install drops plugin, commands, agents, skills, AGENTS.md, 
   const xdg = freshTmpDir();
   const shimDir = shimOpencode();
   try {
-    const r = runInstaller(['--only', 'opencode'], {
-      ...process.env,
-      XDG_CONFIG_HOME: xdg,
-      PATH: pathWith(shimDir),
-      NO_COLOR: '1',
-    });
+    const r = runInstaller(['--only', 'opencode'], isolatedEnv(xdg, shimDir));
     assert.notEqual(r.status, 2, `argv error: ${r.stderr}`);
 
     const ocDir = path.join(xdg, 'opencode');
@@ -102,7 +130,7 @@ test('opencode idempotent install does not duplicate plugin entries', () => {
   const xdg = freshTmpDir();
   const shimDir = shimOpencode();
   try {
-    const env = { ...process.env, XDG_CONFIG_HOME: xdg, PATH: pathWith(shimDir), NO_COLOR: '1' };
+    const env = isolatedEnv(xdg, shimDir);
     const r1 = runInstaller(['--only', 'opencode'], env);
     assert.notEqual(r1.status, 2);
     const r2 = runInstaller(['--only', 'opencode'], env);
@@ -127,7 +155,7 @@ test('opencode re-install preserves user edits to plugin.js without --force', ()
   const xdg = freshTmpDir();
   const shimDir = shimOpencode();
   try {
-    const env = { ...process.env, XDG_CONFIG_HOME: xdg, PATH: pathWith(shimDir), NO_COLOR: '1' };
+    const env = isolatedEnv(xdg, shimDir);
     const r1 = runInstaller(['--only', 'opencode'], env);
     assert.notEqual(r1.status, 2);
 
@@ -159,7 +187,7 @@ test('opencode uninstall strips fenced AGENTS.md block, preserving user prefix a
   const xdg = freshTmpDir();
   const shimDir = shimOpencode();
   try {
-    const env = { ...process.env, XDG_CONFIG_HOME: xdg, PATH: pathWith(shimDir), NO_COLOR: '1' };
+    const env = isolatedEnv(xdg, shimDir);
     const r1 = runInstaller(['--only', 'opencode'], env);
     assert.notEqual(r1.status, 2);
 
@@ -203,7 +231,7 @@ test('opencode install tolerates JSONC opencode.json (comments + trailing commas
 }
 `);
 
-    const env = { ...process.env, XDG_CONFIG_HOME: xdg, PATH: pathWith(shimDir), NO_COLOR: '1' };
+    const env = isolatedEnv(xdg, shimDir);
     const r = runInstaller(['--only', 'opencode'], env);
     assert.notEqual(r.status, 2);
 
@@ -222,7 +250,7 @@ test('opencode uninstall removes plugin dir, command/agent/skill files, prunes o
   const xdg = freshTmpDir();
   const shimDir = shimOpencode();
   try {
-    const env = { ...process.env, XDG_CONFIG_HOME: xdg, PATH: pathWith(shimDir), NO_COLOR: '1' };
+    const env = isolatedEnv(xdg, shimDir);
     const r1 = runInstaller(['--only', 'opencode'], env);
     assert.notEqual(r1.status, 2);
 

@@ -94,8 +94,7 @@ irm https://raw.githubusercontent.com/JuliusBrussee/caveman/main/install.ps1 | i
 
 ~30 seconds. Needs Node ≥18. Skips agents you no have. Safe to re-run.
 
-> [!TIP]
-> **Turn it on:** type `/caveman` or say *"talk like caveman"*. **Turn it off:** say *"normal mode"*. On Claude Code, Codex, and Gemini it's already on from message one. No command needed.
+**Trigger:** Claude Code, Codex, Gemini, opencode, and OpenClaw auto-activate. Else type `/caveman` or say "talk like caveman". Stop with "normal mode".
 
 <details>
 <summary><strong>Install for one agent, or any of 30+ others</strong></summary>
@@ -146,8 +145,9 @@ Six levels. Switch anytime with `/caveman <level>`. Level sticks until you chang
 | `caveman-shrink` | MCP middleware. Wraps any MCP server, compresses its tool descriptions. [npm](https://www.npmjs.com/package/caveman-shrink). |
 | `cavecrew-*` | Caveman subagents (investigator, builder, reviewer). ~60% fewer tokens than vanilla, so main context lasts longer. |
 
-> [!TIP]
-> On Claude Code the statusline shows `[CAVEMAN] ⛏ 12.4k` — that's your lifetime tokens saved, updated on every `/caveman-stats`. Silence it with `CAVEMAN_STATUSLINE_SAVINGS=0`.
+**Statusline badge** — Claude Code shows `[CAVEMAN] ⛏ 12.4k` (lifetime tokens saved). Updates every `/caveman-stats` run. Set `CAVEMAN_STATUSLINE_SAVINGS=0` to silence.
+
+Auto-activate every session: Claude Code, Codex, Gemini, opencode, OpenClaw. Codex uses global `$CODEX_HOME/AGENTS.md` plus plugin slash commands; if `/caveman` is missing, use `/prompts:caveman`. Cursor / Windsurf / Cline / Copilot get always-on rule files via `--with-init`. Other agents trigger with `/caveman` per session. Full feature matrix in [INSTALL.md](./INSTALL.md#what-you-get).
 
 ## Benchmarks
 
@@ -270,7 +270,7 @@ Today's savings numbers (including `/caveman-stats`) are local estimates. Cavema
 
 1. Install drops a skill file into your agent.
 2. Skill tells agent: drop filler, keep substance, use fragments — but never touch code, commands, or errors.
-3. On Claude Code, a hook writes a tiny flag file each session, so the agent talks caveman from message one without `/caveman`.
+3. On Claude Code, a hook writes a tiny flag file each session, so the agent talks caveman from message one without `/caveman`. For Codex, installer writes marker-fenced global guidance to `$CODEX_HOME/AGENTS.md`.
 4. `/caveman-stats` reads your session log, counts tokens saved, writes the number to your statusline.
 5. `/caveman-compress` rewrites memory files (like `CLAUDE.md`) so every future session starts with a smaller context. Save tokens forever, not just once.
 

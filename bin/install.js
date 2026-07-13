@@ -208,7 +208,7 @@ const PROVIDERS = [
   { id: 'gemini',     label: 'Gemini CLI',          mech: 'gemini extensions install',     detect: 'command:gemini' },
   { id: 'opencode',   label: 'opencode',            mech: 'native opencode plugin',        detect: 'command:opencode' },
   { id: 'openclaw',   label: 'OpenClaw',            mech: 'workspace skill + SOUL.md',     detect: 'command:openclaw||dir:$HOME/.openclaw/workspace' },
-  { id: 'codex',      label: 'Codex CLI',           mech: 'npx skills add (codex)',        detect: 'command:codex',           profile: 'codex' },
+  { id: 'codex',      label: 'Codex CLI',           mech: 'global AGENTS.md + Codex plugin', detect: 'command:codex',         profile: 'codex' },
 
   // IDE / VS Code-family — extension probes are precise. Cursor/Windsurf also
   // ship CLI binaries; we drop the dir fallback because the dir lingers after
@@ -646,6 +646,194 @@ function installHermes(ctx) {
     results.failed.push(['hermes', 'copy failed: ' + err.message]);
   }
 
+  process.stdout.write('\n');
+}
+
+// ── Codex native install ──────────────────────────────────────────────────
+// Codex needs global guidance for default-on behavior. Slash commands are
+// provided by the Codex plugin surface, with custom prompts as a fallback.
+const CODEX_SKILL_DIRS = ['caveman', 'caveman-commit', 'caveman-review', 'caveman-help', 'caveman-stats', 'caveman-compress', 'cavecrew'];
+const CODEX_PROMPT_FILES = ['caveman.md', 'caveman-commit.md', 'caveman-review.md', 'caveman-init.md'];
+const CODEX_AGENTS_MD_BEGIN = '<!-- caveman-begin -->';
+const CODEX_AGENTS_MD_END = '<!-- caveman-end -->';
+
+function codexHomeDir() {
+  return process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+}
+
+function fileExistsAndNonEmpty(p) {
+  try { return fs.existsSync(p) && fs.readFileSync(p, 'utf8').trim().length > 0; }
+  catch (_) { return false; }
+}
+
+function codexAgentsTarget(codexHome) {
+  const override = path.join(codexHome, 'AGENTS.override.md');
+  if (fileExistsAndNonEmpty(override)) return override;
+  return path.join(codexHome, 'AGENTS.md');
+}
+
+function loadCodexRuleBody(repoRoot) {
+  const rulePath = repoRoot && path.join(repoRoot, 'src', 'rules', 'caveman-activate.md');
+  if (rulePath && fs.existsSync(rulePath)) {
+    return fs.readFileSync(rulePath, 'utf8').trimEnd() + '\n';
+  }
+  return `Respond terse like smart caveman. All technical substance stay. Only fluff die.
+
+Rules:
+- Drop: articles (a/an/the), filler, pleasantries, hedging
+- Fragments OK. Short synonyms. Technical terms exact. Code unchanged.
+- Pattern: [thing] [action] [reason]. [next step].
+
+Switch level: /caveman lite|full|ultra|wenyan
+Stop: "stop caveman" or "normal mode"
+
+Auto-Clarity: drop caveman for security warnings, irreversible actions, user confused. Resume after.
+
+Boundaries: code/commits/PRs written normal.
+`;
+}
+
+function codexAgentsBlock(repoRoot) {
+  const ruleBody = loadCodexRuleBody(repoRoot).trimEnd();
+  return `${CODEX_AGENTS_MD_BEGIN}
+${ruleBody}
+
+Source: caveman src/rules/caveman-activate.md and skills/caveman/SKILL.md.
+${CODEX_AGENTS_MD_END}
+`;
+}
+
+function upsertFencedBlock(existing, block, begin, end) {
+  const body = existing || '';
+  const start = body.indexOf(begin);
+  const finish = body.indexOf(end);
+  if (start !== -1 && finish !== -1 && finish > start) {
+    const before = body.slice(0, start).replace(/\n+$/, '');
+    const after = body.slice(finish + end.length).replace(/^\n+/, '').trimEnd();
+    return [before, block.trimEnd(), after].filter(Boolean).join('\n\n') + '\n';
+  }
+  if (!body.trim()) return block;
+  const sep = body.endsWith('\n\n') ? '' : (body.endsWith('\n') ? '\n' : '\n\n');
+  return body + sep + block;
+}
+
+function stripFencedBlockFromFile(p, begin, end, dryRun) {
+  if (!fs.existsSync(p)) return false;
+  const body = fs.readFileSync(p, 'utf8');
+  const start = body.indexOf(begin);
+  const finish = body.indexOf(end);
+  if (start === -1 || finish === -1 || finish <= start) return false;
+  const before = body.slice(0, start).replace(/\n+$/, '');
+  const after = body.slice(finish + end.length).replace(/^\n+/, '').trimEnd();
+  const next = [before, after].filter(Boolean).join('\n\n');
+  if (!dryRun) {
+    if (next) fs.writeFileSync(p, next + '\n', { mode: 0o644 });
+    else fs.writeFileSync(p, '', { mode: 0o644 });
+  }
+  return true;
+}
+
+function installCodexAgents(ctx) {
+  const { note, opts, repoRoot } = ctx;
+  const codexHome = codexHomeDir();
+  const target = codexAgentsTarget(codexHome);
+  if (opts.dryRun) {
+    note(`  would merge caveman block into ${target}`);
+    return target;
+  }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
+  const next = upsertFencedBlock(existing, codexAgentsBlock(repoRoot), CODEX_AGENTS_MD_BEGIN, CODEX_AGENTS_MD_END);
+  fs.writeFileSync(target, next, { mode: 0o644 });
+  process.stdout.write(`  installed global Codex guidance: ${target}\n`);
+  return target;
+}
+
+function installCodexSkills(ctx) {
+  const { note, opts, repoRoot } = ctx;
+  if (!repoRoot) throw new Error('local caveman repo root not found');
+  const userSkillsRoot = path.join(os.homedir(), '.agents', 'skills');
+  const sourceRoot = path.join(repoRoot, 'skills');
+  if (opts.dryRun) {
+    for (const name of CODEX_SKILL_DIRS) note(`  would install ${path.join(userSkillsRoot, name)}/`);
+    const legacy = path.join(codexHomeDir(), 'skills', 'caveman');
+    if (fs.existsSync(legacy)) note(`  would refresh legacy ${legacy}/`);
+    return;
+  }
+  fs.mkdirSync(userSkillsRoot, { recursive: true });
+  for (const name of CODEX_SKILL_DIRS) {
+    const src = path.join(sourceRoot, name);
+    const dest = path.join(userSkillsRoot, name);
+    if (!fs.existsSync(src)) continue;
+    fs.rmSync(dest, { recursive: true, force: true });
+    copyDirRecursive(src, dest);
+    process.stdout.write(`  installed: ${dest}/\n`);
+  }
+
+  const legacy = path.join(codexHomeDir(), 'skills', 'caveman');
+  if (fs.existsSync(legacy)) {
+    fs.rmSync(legacy, { recursive: true, force: true });
+    copyDirRecursive(path.join(sourceRoot, 'caveman'), legacy);
+    process.stdout.write(`  refreshed legacy Codex skill: ${legacy}/\n`);
+  }
+}
+
+function installCodexPrompts(ctx) {
+  const { note, opts, repoRoot } = ctx;
+  if (!repoRoot) throw new Error('local caveman repo root not found');
+  const srcDir = path.join(repoRoot, 'plugins', 'caveman', 'commands');
+  const destDir = path.join(codexHomeDir(), 'prompts');
+  if (opts.dryRun) {
+    for (const f of CODEX_PROMPT_FILES) note(`  would install prompt fallback ${path.join(destDir, f)}`);
+    return;
+  }
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const f of CODEX_PROMPT_FILES) {
+    const src = path.join(srcDir, f);
+    if (!fs.existsSync(src)) continue;
+    const dest = path.join(destDir, f);
+    fs.copyFileSync(src, dest);
+    process.stdout.write(`  installed prompt fallback: ${dest}\n`);
+  }
+}
+
+function installCodexPlugin(ctx) {
+  const { note, opts, repoRoot, results } = ctx;
+  if (!repoRoot) {
+    results.failed.push(['codex-plugin', 'local repo marketplace requires a caveman repo clone']);
+    return;
+  }
+  if (opts.dryRun) {
+    runSpawn('codex', ['plugin', 'marketplace', 'add', repoRoot], null, true);
+    runSpawn('codex', ['plugin', 'add', 'caveman@caveman'], null, true);
+    results.installed.push('codex-plugin');
+    return;
+  }
+  if (!hasCmd('codex')) {
+    note('  codex CLI not on PATH — installed global guidance and prompt fallbacks only');
+    results.skipped.push(['codex-plugin', 'codex CLI not on PATH']);
+    return;
+  }
+  const r1 = runSpawn('codex', ['plugin', 'marketplace', 'add', repoRoot], null, false);
+  const r2 = runSpawn('codex', ['plugin', 'add', 'caveman@caveman'], null, false);
+  if ((r1.status || 0) === 0 && (r2.status || 0) === 0) results.installed.push('codex-plugin');
+  else results.failed.push(['codex-plugin', 'codex plugin install failed']);
+}
+
+function installCodex(ctx) {
+  const { say, warn, opts, results } = ctx;
+  results.detected++;
+  say('→ Codex CLI detected');
+  try {
+    installCodexAgents(ctx);
+    installCodexSkills(ctx);
+    installCodexPrompts(ctx);
+    results.installed.push('codex-global');
+  } catch (e) {
+    warn('  codex global install failed: ' + (e && e.message || e));
+    results.failed.push(['codex-global', (e && e.message) || 'unknown error']);
+  }
+  installCodexPlugin(ctx);
   process.stdout.write('\n');
 }
 
@@ -1315,6 +1503,33 @@ function uninstall(ctx) {
     if (prunedHermes) ok('  pruned caveman skills from Hermes');
   }
 
+  // Codex native install — strip global guidance, prompts, and user-scope
+  // skill copies written by installCodex().
+  const cxHome = codexHomeDir();
+  for (const f of ['AGENTS.md', 'AGENTS.override.md']) {
+    const p = path.join(cxHome, f);
+    if (stripFencedBlockFromFile(p, CODEX_AGENTS_MD_BEGIN, CODEX_AGENTS_MD_END, opts.dryRun)) {
+      note(`  stripped caveman block from ${p}`);
+    }
+  }
+  for (const f of CODEX_PROMPT_FILES) {
+    const p = path.join(cxHome, 'prompts', f);
+    if (fs.existsSync(p)) {
+      if (!opts.dryRun) { try { fs.unlinkSync(p); } catch (_) {} }
+      note(`  removed ${p}`);
+    }
+  }
+  for (const name of CODEX_SKILL_DIRS) {
+    const p = path.join(os.homedir(), '.agents', 'skills', name);
+    if (fs.existsSync(p)) {
+      if (!opts.dryRun) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (_) {} }
+      note(`  removed ${p}/`);
+    }
+  }
+  if (hasCmd('codex')) {
+    runSpawn('codex', ['plugin', 'remove', 'caveman@caveman'], null, opts.dryRun);
+  }
+
   // Flag file
   const flag = path.join(configDir, '.caveman-active');
   if (fs.existsSync(flag) && !opts.dryRun) { try { fs.unlinkSync(flag); } catch (_) {} }
@@ -1468,6 +1683,7 @@ async function main() {
     if (!explicit(prov.id) && !detectMatch(prov.detect)) continue;
     if (prov.id === 'claude')   { await installClaude(ctx); continue; }
     if (prov.id === 'gemini')   { installGemini(ctx); continue; }
+    if (prov.id === 'codex')    { installCodex(ctx); continue; }
     if (prov.id === 'opencode') { installOpencode(ctx); continue; }
     if (prov.id === 'openclaw') { installOpenclaw(ctx); continue; }
     if (prov.id === 'hermes')   { installHermes(ctx); continue; }

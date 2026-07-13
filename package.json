@@ -27,6 +27,7 @@
     "agents/",
     "skills/",
     "plugins/",
+    ".agents/plugins/marketplace.json",
     "commands/",
     "dist/caveman.skill",
     "README.md",
