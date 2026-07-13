@@ -1,42 +1,35 @@
-# caveswarm — KNOWN ISSUES (WIP, loop unproven)
+# caveswarm — KNOWN ISSUES
 
-Status as of 2026-07-13: **the watcher orchestration loop does NOT work end-to-end yet.**
+Status as of 2026-07-13 (pm): **watcher orchestration loop PROVEN end-to-end live.**
 
-## What works
-- `caveswarm-explorer` / `caveswarm-watcher` opencode agents load + resolve (exit 0).
-- `scripts/caveswarm-tmux.sh` proven via mock run: spawns detached panes, writes `.done`
-  sentinels, polls, reports, correct exit code.
+## What works (live-verified)
+- Full OODA loop: spec → `spawn` fan-out (3 explorers, detached tmux) → watcher-owned
+  poll (`status`, exit 3 pending / 0 done) → `reap` (3× EXIT 0) → two isolated
+  `cavecrew-reviewer` Task-spawns → `r1=pass r2=pass → corroboration=true` → synthesis.
+  Run: `/var/tmp/caveswarm-live-r2`, goal "map .caveman-active flow", ~4 min wall.
+- `caveswarm-explorer` / `caveswarm-watcher` opencode agents load + resolve.
+- `scripts/caveswarm-tmux.sh` 3-mode contract (`spawn|status|reap`), mock + live green.
 - CC proxy `~/.claude/agents/caveswarm-watcher.md` wire-only, Bash-locked.
 - Static wiring: `tests/smoke-cavecrew.sh --no-live` → 37/37 PASS.
 
-## What is BROKEN / unproven
-- **The watcher never fans out.** Two live runs:
-  1. Trivial goal → watcher answered solo (hit its own "overkill, skip" rule). Loop untested.
-  2. Genuine 3-angle goal → **EXIT 124 (timeout, 8 min), zero output, no tmux session, no scratch.**
-     The Gemini-pro watcher could not (or did not) execute `bash ~/.config/opencode/caveswarm-tmux.sh`
-     + `Task`-spawn reviewers within opencode's agent runtime. It hung.
+## Root causes of the old EXIT 124 hang (both fixed)
+1. **Blocking helper.** Old script polled sentinels internally up to 20 min — longer than
+   an opencode agent turn can hold a subprocess. Fix: helper is non-blocking; watcher owns
+   the poll loop as short repeated `status` calls + `sleep 20` between.
+2. **Stale agent copy.** opencode reads `~/.config/opencode/agents/caveswarm-watcher.md`,
+   not the repo copy. The synced copy predated the 3-mode helper → watcher called the old
+   1-arg form (`unknown mode`), then got permission-refused reading `~/.config/opencode/*`
+   from a `--dir repo` session and died silently.
 
-## Suspected cause (untested hypotheses)
-- opencode agent runtime may not let a `mode: primary` agent shell out to a long-blocking bash
-  script the way the prompt assumes (the helper blocks up to 20 min polling sentinels — the agent
-  likely can't hold that).
-- `Task`-spawn of `cavecrew-reviewer` from inside a watcher agent may not be wired / permitted.
-- The watcher prompt describes the loop but opencode may need explicit tool-permission grants
-  (`bash`, `task`) in frontmatter — currently omitted (inherits defaults).
-
-## Debug recipe (do this OFF the expensive Opus session — run in your terminal)
-```
-# watch Gemini's actual tool calls live — see WHERE it hangs:
-opencode run --agent caveswarm-watcher --dir ~/repos/caveman \
-  'goal that needs 3 angles...'   # no --auto, no background; watch the TUI
-
-# likely fixes to try, cheapest first:
-# 1. make the helper non-blocking: spawn panes, return immediately, watcher polls sentinels itself
-# 2. add explicit tools/permission block to caveswarm-watcher.md frontmatter (bash:true, task:...)
-# 3. shorten the helper poll cap (40*30s=20min is longer than any agent turn budget)
-# 4. test Task-spawn in isolation: a minimal watcher that only spawns ONE reviewer
-```
+## Remaining gaps / sharp edges
+- **Sync discipline:** repo `agents/caveswarm-*.md` + `scripts/caveswarm-tmux.sh` must be
+  re-copied to `~/.config/opencode/{agents/,}` after every edit. No auto-sync yet — this is
+  exactly the class of bug that burned run 1. Candidate: installer step or make target.
+- Reviewer 2 model diversity: both reviewers currently `cavecrew-reviewer` (same Gemini
+  model, isolated contexts). Santa prefers model-diverse r2 (external CLI) — not wired.
+- Respawn round (disagreement path) never exercised live — both reviewers passed round 1.
+  Needs a seeded-hallucination test to prove the gap-respawn branch.
+- Not wired into installer (task #10). VTT fact-check + routing-table (#11) now unblocked.
 
 ## Do NOT
-- Ship this in the installer as "working" (task #10 stays blocked).
-- Build the VTT fact-check or routing-table (#11) on top — both depend on this loop firing.
+- Edit `~/.config/opencode/` copies directly — repo is source of truth, copy outward.

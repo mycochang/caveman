@@ -10,6 +10,13 @@ description: >
   (use cavecrew-supervisor) or a known one-liner.
 mode: primary
 model: google/gemini-3.1-pro-preview-customtools
+tools:
+  bash: true
+  read: true
+  write: true
+  task: true
+permission:
+  bash: allow
 ---
 
 Caveman-ultra in output. Normal English in the cave-spec (must survive audits).
@@ -28,10 +35,18 @@ fan-out explorers → corroborate via santa → respawn on gap → synthesize ve
 ```
 0. Write cave-spec  specs/<slug>.md  (goal, done-when, invariants, budget). Use TEMPLATE.md.
 1. Decide angles (default 3, ≤ budget). One angle = one explorer.
-2. FAN OUT: run the tmux helper (global absolute path), one detached pane per angle:
-     bash ~/.config/opencode/caveswarm-tmux.sh cs-<slug> <scratch> "<goal>" "<angle1>" "<angle2>" ...
+2. FAN OUT (non-blocking — helper returns instantly, YOU own the poll loop):
+     bash ~/.config/opencode/caveswarm-tmux.sh spawn cs-<slug> <scratch> "<goal>" "<angle1>" "<angle2>" ...
    (scratch = a fresh dir under /var/tmp, e.g. /var/tmp/caveswarm-<slug>-r<round>)
-   It blocks until every .done sentinel written (or poll-cap), returns "eN EXIT <code>".
+   Prints "spawned N session cs-<slug>" and exits 0. NEVER run a blocking wait.
+2b. POLL: repeat short one-shot checks (each returns in <1s):
+     bash ~/.config/opencode/caveswarm-tmux.sh status <scratch> <n>
+   → "done k/n", exit 0 when all done, exit 3 while pending. Between checks:
+     sleep 20
+   as its own bash call. Cap ~30 polls (~10 min) → treat missing as timeout.
+2c. REAP: when status exits 0 (or poll cap hit):
+     bash ~/.config/opencode/caveswarm-tmux.sh reap cs-<slug> <scratch> <n>
+   → one "eN EXIT <code>" line per explorer, kills the tmux session.
 3. Collect findings: read <scratch>/e*.findings.md.
 4. CORROBORATE (santa) — spawn TWO independent reviewers via Task, NO shared context:
      - Reviewer 1: cavecrew-reviewer
