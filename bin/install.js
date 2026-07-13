@@ -1526,6 +1526,11 @@ function uninstall(ctx) {
       note(`  removed ${p}/`);
     }
   }
+  const legacyCx = path.join(cxHome, 'skills', 'caveman');
+  if (fs.existsSync(legacyCx)) {
+    if (!opts.dryRun) { try { fs.rmSync(legacyCx, { recursive: true, force: true }); } catch (_) {} }
+    note(`  removed legacy ${legacyCx}/`);
+  }
   if (hasCmd('codex')) {
     runSpawn('codex', ['plugin', 'remove', 'caveman@caveman'], null, opts.dryRun);
   }
